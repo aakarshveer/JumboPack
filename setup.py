@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 REQUIRED_PACKAGES = [
-    "google-genai",             # New official Gemini SDK (replaces google-generativeai)
+    "google-genai",             # New official Gemini SDK
     "google-api-python-client",
     "google-auth-httplib2",
     "google-auth-oauthlib",
@@ -18,7 +18,7 @@ REQUIRED_PACKAGES = [
     "python-dotenv",
     "edge-tts",                 # Free Microsoft TTS for voiceover
     "Pillow",                   # Scene card image generation
-    "feedparser",               # RSS feed parsing (optional, used by trend_scout)
+    "feedparser",               # RSS feed parsing (trend_scout)
 ]
 
 ENV_FILE = Path(".env")

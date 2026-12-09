@@ -47,38 +47,54 @@ def save_json(path, data):
 
 
 def generate_script(idea: dict) -> dict:
-    """Generate full video script using Gemini."""
+    """
+    Generate a 10–16 minute YouTube script with dual-track narration.
+    Each section has display_text (captions/screen) and tts_text (pronunciation-safe).
+    """
     if not GEMINI_API_KEY:
         print("ERROR: Set GEMINI_API_KEY")
         sys.exit(1)
 
     client = genai.Client(api_key=GEMINI_API_KEY)
 
-    prompt = f"""You are writing a YouTube script for Aakar, a young Indian creator from Bihar.
+    prompt = f"""You are writing a 10–16 MINUTE YouTube script for Aakar, a young Indian creator from Bihar.
+This is a FACELESS video — narrated voiceover only, no on-camera presenter.
 
 Video idea:
 Title: {idea['title']}
 Hook: {idea.get('hook', '')}
 Outline: {json.dumps(idea.get('outline', []))}
 Pillar: {idea.get('pillar', '')}
-Duration: ~{idea.get('estimated_duration', 10)} minutes
+Trend context: {idea.get('trend_context', '')}
 
-Write a complete, engaging video script. Format as JSON:
+Requirements:
+- 15-20 sections totaling 600–960 seconds (10–16 min)
+- Engaging chapters: HOOK, INTRO, CHAPTER_1 through CHAPTER_N, CLIMAX, OUTRO/CTA
+- Hinglish style (Hindi+English mix) — conversational, energetic, real
+
+For each section provide TWO text tracks:
+- display_text: polished text shown on screen as captions (can include Hindi, punctuation)
+- tts_text: pronunciation-safe version for text-to-speech (no special chars, spell out acronyms,
+  write Hinglish words phonetically if needed, e.g. "Bihar" as "Be-haar", "IAS" as "I.A.S.")
+
+Return ONLY valid JSON in this exact format:
 {{
-  "title": "final title",
-  "description": "YouTube description (500 chars, with line breaks, include call to action)",
-  "tags": ["tag1", "tag2", ...],
+  "title": "final YouTube title",
+  "description": "YouTube description 400-500 chars with line breaks and CTA",
+  "tags": ["tag1","tag2","tag3","tag4","tag5","tag6","tag7","tag8"],
+  "thumbnail_text": "bold 5-word thumbnail text",
+  "end_screen_cta": "subscribe + watch next",
   "script": [
-    {{"section": "INTRO", "duration_sec": 30, "text": "script text here", "b_roll": "what to show on screen"}},
-    {{"section": "HOOK", "duration_sec": 15, "text": "...", "b_roll": "..."}},
-    ...
-  ],
-  "thumbnail_text": "big bold text for thumbnail",
-  "end_screen_cta": "subscribe + watch next video"
-}}
-
-Style: conversational Hindi-English mix (Hinglish). Energetic. Personal. Real.
-Return ONLY valid JSON."""
+    {{
+      "section": "HOOK",
+      "duration_sec": 45,
+      "display_text": "text for captions and screen overlay",
+      "tts_text": "pronunciation-safe narration for text-to-speech",
+      "b_roll": "describe visuals to show (stock footage search query)",
+      "visual_query": "short 2-4 word Pexels/Wikipedia search query"
+    }}
+  ]
+}}"""
 
     response = client.models.generate_content(model="gemini-3.5-flash", contents=prompt)
     text = response.text.strip()
@@ -87,7 +103,19 @@ Return ONLY valid JSON."""
         if text.startswith("json"):
             text = text[4:]
 
-    return json.loads(text)
+    script = json.loads(text)
+
+    # Ensure backward compat: add text= alias for display_text
+    for sec in script.get("script", []):
+        if "display_text" in sec and "text" not in sec:
+            sec["text"] = sec["display_text"]
+        elif "text" in sec and "display_text" not in sec:
+            sec["display_text"] = sec["text"]
+            sec["tts_text"] = sec["text"]
+        if "visual_query" not in sec:
+            sec["visual_query"] = sec.get("b_roll", sec.get("section", ""))[:60]
+
+    return script
 
 
 def save_script(idea: dict, script: dict):
@@ -95,36 +123,42 @@ def save_script(idea: dict, script: dict):
     VIDEOS_DIR.mkdir(exist_ok=True)
     script_path = VIDEOS_DIR / f"{idea['id']}_script.txt"
 
+    total_sec = sum(s.get("duration_sec", 0) for s in script.get("script", []))
     lines = [
-        f"=== JUMBPACK SCRIPT ===",
+        "=== JUMBPACK SCRIPT ===",
         f"Title: {script['title']}",
         f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
-        f"",
-        f"--- YOUTUBE DESCRIPTION ---",
+        f"Est. Duration: {total_sec//60}:{total_sec%60:02d}",
+        "",
+        "--- YOUTUBE DESCRIPTION ---",
         script.get("description", ""),
-        f"",
+        "",
         f"Tags: {', '.join(script.get('tags', []))}",
-        f"",
-        f"--- THUMBNAIL TEXT ---",
+        "",
+        "--- THUMBNAIL TEXT ---",
         script.get("thumbnail_text", ""),
-        f"",
-        f"{'='*60}",
-        f"SCRIPT",
-        f"{'='*60}",
+        "",
+        "="*60,
+        "SCRIPT (dual-track: DISPLAY / TTS)",
+        "="*60,
     ]
 
     for section in script.get("script", []):
         lines.extend([
-            f"",
+            "",
             f"[{section['section']}] (~{section.get('duration_sec', 0)}s)",
+            f"VISUAL: {section.get('visual_query', section.get('b_roll', ''))}",
             f"B-ROLL: {section.get('b_roll', '')}",
-            f"",
-            section.get("text", ""),
-            f"---",
+            "",
+            "DISPLAY:",
+            section.get("display_text", section.get("text", "")),
+            "",
+            "TTS:",
+            section.get("tts_text", section.get("text", "")),
+            "---",
         ])
 
     lines.append(f"\nEND SCREEN: {script.get('end_screen_cta', '')}")
-
     script_path.write_text("\n".join(lines), encoding="utf-8")
     return str(script_path)
 

@@ -16,26 +16,27 @@ except ImportError:
 
 MENU = """
 ╔══════════════════════════════════════════╗
-║          JUMBOPACK v2.0 - Phase A       ║
-║    Faceless AI Video Autopilot          ║
+║          JUMBOPACK v2.0 - Phase B       ║
+║   10-16 Min Faceless AI Video Pipeline  ║
 ╚══════════════════════════════════════════╝
 
   IDEAS:
-  1. Generate ideas (manual pillars)   (content_brain.py)
-  t. Trending topics today             (content_brain.py --trending)
-  2. Approve/reject ideas              (approval_cli.py ideas)
+  1. Generate ideas (manual pillars)
+  t. Trending topics today (live RSS + Gemini)
+  2. Approve/reject ideas
 
   FACELESS VIDEO PIPELINE:
-  3. Generate scripts                  (video_pipeline.py scripts)
-  b. Auto-build faceless video         (auto_builder.py <id>)
-  B. Auto-build ALL pending videos     (auto_builder.py all)
-  5. Approve videos for upload         (approval_cli.py videos)
-  6. Upload to YouTube                 (uploader.py upload)
-  7. Create Instagram/Shorts clips     (video_pipeline.py clip <file>)
+  3. Generate long-form scripts (10-16 min, dual-track)
+  b. Auto-build faceless video [video_id]
+  B. Auto-build ALL unbuilt videos
+  5. Approve videos for upload
+  6. Upload to YouTube (private first)
+  i. Show Instagram ready_to_post bundle [idea_id]
+  I. Upload Reel to Instagram Graph API [idea_id]
 
   UTILS:
-  8. Queue status                      (approval_cli.py status)
-  9. Weekly report                     (reporter.py)
+  8. Queue status
+  9. Weekly Gemini report
   0. Exit
 
 """
@@ -78,6 +79,16 @@ def main():
             vid_id = input("Enter video ID to auto-build: ").strip()
             if vid_id:
                 run(["python", "auto_builder.py", vid_id])
+            input("\nPress Enter to continue...")
+        elif choice == "i":
+            idea_id = input("Enter idea_id for bundle preview: ").strip()
+            if idea_id:
+                run(["python", "uploader.py", "bundle", idea_id])
+            input("\nPress Enter to continue...")
+        elif choice == "I":
+            idea_id = input("Enter idea_id to upload Reel: ").strip()
+            if idea_id:
+                run(["python", "uploader.py", "instagram", idea_id])
             input("\nPress Enter to continue...")
         elif choice == "7":
             file_path = input("Enter video file path: ").strip().strip('"')

@@ -131,22 +131,79 @@ def upload_to_youtube(video: dict) -> str | None:
 
 def upload_reel_to_instagram(clip_path: str, caption: str) -> bool:
     """
-    PHASE 2 PLACEHOLDER — Instagram Reel upload is not yet implemented.
+    Upload a Reel via Instagram Graph API.
+    Requires: INSTAGRAM_ACCESS_TOKEN + INSTAGRAM_ACCOUNT_ID in .env
+    AND the video must be reachable at a public URL (we support direct upload
+    via the resumable container upload endpoint added in Graph API v18+).
 
-    Phase 1 is YouTube-first. Instagram Graph API publishing will be wired up
-    in Phase 2 once YouTube uploads are confirmed working.
-
-    What will be needed in Phase 2:
-      - Meta Business account + Instagram Professional account
-      - Instagram Graph API app (Meta for Developers)
-      - INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_ACCOUNT_ID in .env
-      - A publicly accessible URL for the clip (e.g. presigned S3 / CDN)
-      - Two API calls: POST /media (create container) + POST /media_publish
+    If credentials are missing, prints instructions and returns False.
     """
-    print("  [Phase 2] Instagram Reel upload not yet implemented.")
-    print(f"  Clip is ready locally at: {clip_path}")
-    print("  Upload manually via the Instagram app, or wait for Phase 2.")
+    if not INSTAGRAM_ACCESS_TOKEN or not INSTAGRAM_ACCOUNT_ID:
+        print("  [Instagram] Credentials not configured.")
+        print("  Set INSTAGRAM_ACCESS_TOKEN and INSTAGRAM_ACCOUNT_ID in .env")
+        print("  How to get them: Meta for Developers -> Instagram Basic Display")
+        print(f"  Your clip is ready at: {clip_path}")
+        return False
+
+    try:
+        import requests as req
+    except ImportError:
+        print("  Run: pip install requests")
+        return False
+
+    base = f"https://graph.facebook.com/v19.0/{INSTAGRAM_ACCOUNT_ID}"
+
+    # Step 1: Upload video bytes to get a container
+    print("  [IG] Uploading video container...")
+    with open(clip_path, "rb") as f:
+        upload_resp = req.post(
+            f"{base}/media",
+            params={"access_token": INSTAGRAM_ACCESS_TOKEN},
+            data={"media_type": "REELS", "caption": caption[:2200]},
+            files={"video_file": f},
+            timeout=120,
+        )
+    if not upload_resp.ok:
+        print(f"  [IG] Container creation failed: {upload_resp.text[:200]}")
+        return False
+
+    container_id = upload_resp.json().get("id")
+    if not container_id:
+        print("  [IG] No container ID returned.")
+        return False
+
+    # Step 2: Publish
+    print("  [IG] Publishing Reel...")
+    pub_resp = req.post(
+        f"{base}/media_publish",
+        params={"access_token": INSTAGRAM_ACCESS_TOKEN},
+        data={"creation_id": container_id},
+        timeout=30,
+    )
+    if pub_resp.ok and pub_resp.json().get("id"):
+        print(f"  [OK] Reel published! ID: {pub_resp.json()['id']}")
+        return True
+
+    print(f"  [IG] Publish failed: {pub_resp.text[:200]}")
+    print(f"  Clip available locally: {clip_path}")
     return False
+
+
+def show_instagram_bundle(idea_id: str):
+    """Print contents of the ready_to_post bundle for an idea."""
+    bundle_dir = Path("ready_to_post") / idea_id[:30]
+    if not bundle_dir.exists():
+        print(f"  No bundle found at {bundle_dir}")
+        print("  Run auto_builder.py first to generate clips.")
+        return
+    print(f"\n  Instagram bundle: {bundle_dir}/")
+    for f in sorted(bundle_dir.iterdir()):
+        size = f.stat().st_size // 1024
+        print(f"    {f.name:30s} {size:>6} KB")
+    caption_path = bundle_dir / "caption.txt"
+    if caption_path.exists():
+        print(f"\n  Caption preview:\n")
+        print("  " + caption_path.read_text(encoding="utf-8")[:300].replace("\n", "\n  "))
 
 
 # ─────────────────────────────────────────────
@@ -209,6 +266,19 @@ def main():
                 print(f"    YouTube: {entry.get('youtube_url', 'N/A')}")
                 clips = entry.get("instagram_clips", [])
                 print(f"    IG Clips: {len(clips)}")
+        elif cmd == "instagram" and len(sys.argv) > 2:
+            # Upload best reel from ready_to_post bundle
+            idea_id = sys.argv[2]
+            bundle_dir = Path("ready_to_post") / idea_id[:30]
+            reels = sorted(bundle_dir.glob("reel_*.mp4"))
+            if not reels:
+                print(f"No reels found in {bundle_dir}")
+                return
+            caption_path = bundle_dir / "caption.txt"
+            caption = caption_path.read_text(encoding="utf-8") if caption_path.exists() else ""
+            upload_reel_to_instagram(str(reels[0]), caption)
+        elif cmd == "bundle" and len(sys.argv) > 2:
+            show_instagram_bundle(sys.argv[2])
         return
 
     print("Setup required:")

@@ -7,6 +7,8 @@ queue/rejected/
 videos/*.mp4
 clips/
 reports/
+ready_to_post/
+assets/
 *.egg-info/
 .DS_Store
 Thumbs.db
