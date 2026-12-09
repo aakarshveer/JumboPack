@@ -1,7 +1,7 @@
 """
 JumboPack - Video Pipeline
 Takes approved ideas and helps you:
-1. Generate a full video script (Gemini)
+1. Generate a full Hinglish video script (Gemini)
 2. Create intro/outro segments
 3. For uploaded footage: extract highlights, add captions
 4. Create Instagram clips from YouTube videos (FFmpeg)
@@ -48,8 +48,8 @@ def save_json(path, data):
 
 def generate_script(idea: dict) -> dict:
     """
-    Generate a 10–16 minute YouTube script with dual-track narration.
-    Each section has display_text (captions/screen) and tts_text (pronunciation-safe).
+    Generate a 10-16 minute Hinglish YouTube script with dual-track narration
+    and per-section visual_queries list for dynamic editing.
     """
     if not GEMINI_API_KEY:
         print("ERROR: Set GEMINI_API_KEY")
@@ -57,44 +57,51 @@ def generate_script(idea: dict) -> dict:
 
     client = genai.Client(api_key=GEMINI_API_KEY)
 
-    prompt = f"""You are writing a 10–16 MINUTE YouTube script for Aakar, a young Indian creator from Bihar.
-This is a FACELESS video — narrated voiceover only, no on-camera presenter.
-
-Video idea:
-Title: {idea['title']}
-Hook: {idea.get('hook', '')}
-Outline: {json.dumps(idea.get('outline', []))}
-Pillar: {idea.get('pillar', '')}
-Trend context: {idea.get('trend_context', '')}
-
-Requirements:
-- 15-20 sections totaling 600–960 seconds (10–16 min)
-- Engaging chapters: HOOK, INTRO, CHAPTER_1 through CHAPTER_N, CLIMAX, OUTRO/CTA
-- Hinglish style (Hindi+English mix) — conversational, energetic, real
-
-For each section provide TWO text tracks:
-- display_text: polished text shown on screen as captions (can include Hindi, punctuation)
-- tts_text: pronunciation-safe version for text-to-speech (no special chars, spell out acronyms,
-  write Hinglish words phonetically if needed, e.g. "Bihar" as "Be-haar", "IAS" as "I.A.S.")
-
-Return ONLY valid JSON in this exact format:
-{{
-  "title": "final YouTube title",
-  "description": "YouTube description 400-500 chars with line breaks and CTA",
-  "tags": ["tag1","tag2","tag3","tag4","tag5","tag6","tag7","tag8"],
-  "thumbnail_text": "bold 5-word thumbnail text",
-  "end_screen_cta": "subscribe + watch next",
-  "script": [
-    {{
-      "section": "HOOK",
-      "duration_sec": 45,
-      "display_text": "text for captions and screen overlay",
-      "tts_text": "pronunciation-safe narration for text-to-speech",
-      "b_roll": "describe visuals to show (stock footage search query)",
-      "visual_query": "short 2-4 word Pexels/Wikipedia search query"
-    }}
-  ]
-}}"""
+    prompt = (
+        "Tu JumboPack ka script writer hai. Aakar ke liye likh - 22 saal ka creator, Bihar se, "
+        "jo tech aur AI pe videos banata hai. Yeh FACELESS video hai - sirf voiceover, koi on-camera presenter nahi.\n\n"
+        f"VIDEO IDEA:\n"
+        f"Title: {idea['title']}\n"
+        f"Hook: {idea.get('hook', '')}\n"
+        f"Outline: {json.dumps(idea.get('outline', []))}\n"
+        f"Pillar: {idea.get('pillar', '')}\n"
+        f"Trend: {idea.get('trend_context', '')}\n\n"
+        "====== TONE - MANDATORY ======\n"
+        "Asli Hinglish likho jaise koi dost excitedly baat kar raha ho:\n"
+        "- Hindi sentence structure + English tech/internet words freely mix karo\n"
+        '  Example: "AI ne toh seedha server hi le liya!", "yaar yeh suno, professor ne itna bada claim kiya ki..."\n'
+        "- Witty hooks, funny analogies, relatable desi comparisons\n"
+        '  Example: "UPSC aspirant ki tarah stressed", "jugaad solution", "chai pite pite soch liya"\n'
+        "- Short punchy beats - ek idea per sentence, tight pacing\n"
+        '- Address viewer: "yaar", "bhai", "suno", "seedha baat karte hain"\n'
+        '- Contrasts and twists: "lekin yahan ek twist hai", "aur doosri taraf", "yeh waala toh mujhe bhi nahi pata tha"\n\n'
+        "NEVER USE:\n"
+        '- "Chapter one", "Chapter 1:", "Strategy one:", "Point number" - flat essay style hai\n'
+        "- Long formal English sentences - yeh Hindi creator hai, English professor nahi\n"
+        '- Generic intros like "Hello everyone today we will discuss" - seedha hook se shuru karo\n\n'
+        "STRUCTURE: 15-20 sections, total 600-960 seconds (10-16 min)\n"
+        "Section names: HOOK, INTRO, then thematic short punchy Hindi/Hinglish names, then CLIMAX, OUTRO\n\n"
+        "====== OUTPUT FORMAT ======\n"
+        "Return ONLY valid JSON (no markdown, no backticks):\n"
+        "{\n"
+        '  "title": "catchy YouTube title in Hinglish",\n'
+        '  "description": "YouTube description 400-500 chars, Hinglish, with CTA",\n'
+        '  "tags": ["tag1","tag2","tag3","tag4","tag5","tag6","tag7","tag8"],\n'
+        '  "thumbnail_text": "5-word bold thumbnail text",\n'
+        '  "end_screen_cta": "subscribe + next video hook in Hinglish",\n'
+        '  "script": [\n'
+        "    {\n"
+        '      "section": "HOOK",\n'
+        '      "duration_sec": 45,\n'
+        '      "display_text": "Hinglish captions exactly as spoken - punchy, 1-2 sentences per beat. Max 100 chars per sentence.",\n'
+        '      "tts_text": "Same content, pronunciation-safe for hi-IN TTS voice. Spell out acronyms with dots: A.I., I.A.S., U.P.S.C., G.P.T., A.P.I. Keep all Hindi words as-is - the voice handles them natively. No special chars.",\n'
+        '      "b_roll": "best 3-4 word English stock footage search query for this whole section",\n'
+        '      "visual_queries": ["specific 2-4 word query for beat 1", "query for beat 2", "query for beat 3", "query for beat 4"],\n'
+        '      "visual_query": "same as first entry in visual_queries"\n'
+        "    }\n"
+        "  ]\n"
+        "}"
+    )
 
     response = client.models.generate_content(model="gemini-3.5-flash", contents=prompt)
     text = response.text.strip()
@@ -102,24 +109,31 @@ Return ONLY valid JSON in this exact format:
         text = text.split("```")[1]
         if text.startswith("json"):
             text = text[4:]
+    # strip trailing backticks
+    text = text.rstrip("`").strip()
 
     script = json.loads(text)
 
-    # Ensure backward compat: add text= alias for display_text
     for sec in script.get("script", []):
+        # Normalize text aliases
         if "display_text" in sec and "text" not in sec:
             sec["text"] = sec["display_text"]
         elif "text" in sec and "display_text" not in sec:
             sec["display_text"] = sec["text"]
             sec["tts_text"] = sec["text"]
-        if "visual_query" not in sec:
-            sec["visual_query"] = sec.get("b_roll", sec.get("section", ""))[:60]
+        # Normalize visual_queries: ensure it's a list
+        if "visual_queries" not in sec or not isinstance(sec.get("visual_queries"), list):
+            q = sec.get("visual_query") or sec.get("b_roll") or sec.get("section", "")
+            sec["visual_queries"] = [q[:60]] if q else []
+        # Ensure visual_query is set to first entry
+        if not sec.get("visual_query") and sec["visual_queries"]:
+            sec["visual_query"] = sec["visual_queries"][0]
 
     return script
 
 
 def save_script(idea: dict, script: dict):
-    """Save script as a readable text file."""
+    """Save script as a readable text file with VISUAL_QUERIES for multi-cut editing."""
     VIDEOS_DIR.mkdir(exist_ok=True)
     script_path = VIDEOS_DIR / f"{idea['id']}_script.txt"
 
@@ -144,10 +158,13 @@ def save_script(idea: dict, script: dict):
     ]
 
     for section in script.get("script", []):
+        vq_list = section.get("visual_queries", [])
+        vq_str = " | ".join(vq_list[:4]) if vq_list else section.get("visual_query", "")
         lines.extend([
             "",
             f"[{section['section']}] (~{section.get('duration_sec', 0)}s)",
             f"VISUAL: {section.get('visual_query', section.get('b_roll', ''))}",
+            f"VISUAL_QUERIES: {vq_str}",
             f"B-ROLL: {section.get('b_roll', '')}",
             "",
             "DISPLAY:",
@@ -192,7 +209,6 @@ def create_instagram_clips(video_path: str, idea: dict) -> list[str]:
 
     safe_id = idea["id"][:20]
 
-    # Strategy: take clips at 10%, 40%, 70% of the video (best moments)
     clip_points = [
         (total_duration * 0.10, 60, "intro_hook"),
         (total_duration * 0.40, 90, "mid_highlight"),
@@ -200,13 +216,11 @@ def create_instagram_clips(video_path: str, idea: dict) -> list[str]:
     ]
 
     for start, duration, label in clip_points:
-        # Don't exceed video length
         if start + duration > total_duration:
             continue
 
         out_path = CLIPS_DIR / f"{safe_id}_{label}.mp4"
 
-        # FFmpeg: cut + scale to 9:16 (1080x1920) for Reels
         cmd = [
             "ffmpeg", "-y",
             "-ss", str(int(start)),
@@ -252,7 +266,6 @@ def process_approved_ideas():
             script = generate_script(idea)
             script_path = save_script(idea, script)
 
-            # Add to pending videos queue
             video_entry = {
                 "id": f"vid_{idea['id']}",
                 "idea_id": idea["id"],
@@ -261,7 +274,7 @@ def process_approved_ideas():
                 "script_path": script_path,
                 "description": script.get("description", ""),
                 "tags": script.get("tags", []),
-                "file_path": "",  # User fills this after recording
+                "file_path": "",
                 "platform": "youtube",
                 "status": "pending",
                 "created_at": datetime.now().isoformat(),
@@ -275,8 +288,7 @@ def process_approved_ideas():
 
     save_json(PENDING_VIDEOS, pending_videos)
     print(f"\n{new_scripts} scripts generated.")
-    print("Next: Record your videos using the scripts, then add file paths.")
-    print("Then run: python approval_cli.py videos")
+    print("Next: python auto_builder.py <video_id>   or   python auto_builder.py preview <video_id>")
 
 
 def add_video_file(video_id: str, file_path: str):

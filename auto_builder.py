@@ -189,11 +189,11 @@ def _safe_srt_path(srt_path: Path) -> str:
     return str(safe).replace("\\", "/").replace(":", "\\:")
 
 
-def build_video(video_entry: dict, script_data: dict) -> str:
+def build_video(video_entry: dict, script_data: dict, preview: bool = False) -> str:
     """Full pipeline: script -> voiceover -> visuals -> assembled MP4."""
     _require_ffmpeg()
 
-    from visual_fetcher import fetch_scene_visual
+    from visual_fetcher import fetch_scene_visual_cuts
 
     idea_id = video_entry["id"]
     w_str, h_str = OUTPUT_RES.split("x")
@@ -208,8 +208,20 @@ def build_video(video_entry: dict, script_data: dict) -> str:
         print("[FAIL] Script has no sections.")
         sys.exit(1)
 
+    # Preview mode: render only first sections that add up to ~90s
+    if preview:
+        preview_secs, preview_sections = 0.0, []
+        for sec in sections:
+            preview_sections.append(sec)
+            preview_secs += float(sec.get("duration_sec", 30))
+            if preview_secs >= 90:
+                break
+        sections = preview_sections
+        print(f"  [PREVIEW] Rendering {len(sections)} sections (~{preview_secs:.0f}s) — fast check only")
+
     total_script_dur = sum(float(s.get("duration_sec", 30)) for s in sections) or 600.0
-    print(f"  Script: {len(sections)} sections, est. {total_script_dur/60:.1f} min")
+    mode_tag = " [PREVIEW]" if preview else ""
+    print(f"  Script: {len(sections)} sections, est. {total_script_dur/60:.1f} min{mode_tag}")
 
     # ── 1. Voiceover ──────────────────────────────────────────────────────────
     try:
@@ -231,15 +243,21 @@ def build_video(video_entry: dict, script_data: dict) -> str:
     srt_path = work_dir / "subs.srt"
     srt_path.write_text(srt_text, encoding="utf-8")
 
-    # ── 3. Visual segments ────────────────────────────────────────────────────
-    print(f"  Building {len(sections)} visual segments...")
+    # ── 3. Visual segments (multi-cut per section) ───────────────────────────
+    print(f"  Building {len(sections)} visual segments (multi-cut)...")
     seg_paths = []
     for idx, (section, dur) in enumerate(zip(sections, scaled_durs)):
-        query = section.get("visual_query") or section.get("b_roll") or section.get("section", f"scene {idx}")
-        seg_path = fetch_scene_visual(query[:80], work_dir, idx, dur, width, height,
-                                      section_label=section.get("section", ""))
+        # Use visual_queries list for multi-cut; fall back to single query
+        queries_list = section.get("visual_queries")
+        if not queries_list or not isinstance(queries_list, list):
+            q = section.get("visual_query") or section.get("b_roll") or section.get("section", f"scene {idx}")
+            queries_list = [q[:80]]
+        queries_list = [q[:80] for q in queries_list if q][:4]  # max 4 cuts per section
+        seg_path = fetch_scene_visual_cuts(queries_list, work_dir, idx, dur, width, height,
+                                           section_label=section.get("section", ""))
         seg_paths.append(seg_path)
-        print(f"  [OK] Segment {idx+1}/{len(sections)} ({dur:.0f}s) — {query[:40]}")
+        label = queries_list[0][:40] if queries_list else section.get("section", "")
+        print(f"  [OK] Segment {idx+1}/{len(sections)} ({dur:.0f}s) — {label}")
 
     # ── 4. Concatenate segments ───────────────────────────────────────────────
     concat_list = work_dir / "concat.txt"
@@ -256,12 +274,22 @@ def build_video(video_entry: dict, script_data: dict) -> str:
     ], capture_output=True, check=True)
     print(f"  [OK] Concatenated {len(seg_paths)} segments")
 
-    # ── 5. Burn subtitles ─────────────────────────────────────────────────────
+    # ── 5. Burn subtitles (bold, high-contrast, YouTube-style) ───────────────
     srt_safe = str(srt_path.resolve()).replace("\\", "/").replace(":", "\\:")
     subtitled_video = work_dir / "with_subs.mp4"
+    # Bold white text, thick black stroke, slight shadow — high retention style
+    caption_style = (
+        "FontSize=28,Bold=1,"
+        "PrimaryColour=&H00FFFFFF,"   # white text
+        "OutlineColour=&H00000000,"   # black stroke
+        "BackColour=&H60000000,"      # semi-transparent background strip
+        "BorderStyle=4,"              # box background
+        "Outline=2,Shadow=1,"
+        "MarginV=50"                  # lift from bottom edge
+    )
     sub_cmd = [
         "ffmpeg", "-y", "-i", str(silent_video),
-        "-vf", f"subtitles='{srt_safe}':force_style='FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=3,Outline=2'",
+        "-vf", f"subtitles='{srt_safe}':force_style='{caption_style}'",
         "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
         str(subtitled_video)
     ]
@@ -387,6 +415,7 @@ def _parse_script_file(script_text: str, entry: dict) -> dict:
                 "tts_text": "",
                 "b_roll": "",
                 "visual_query": "",
+                "visual_queries": [],
             }
             state = None
             continue
@@ -395,7 +424,11 @@ def _parse_script_file(script_text: str, entry: dict) -> dict:
             continue
 
         raw_up = raw.upper()
-        if raw_up.startswith("VISUAL:"):
+        if raw_up.startswith("VISUAL_QUERIES:"):
+            vqs = [q.strip() for q in raw[15:].split("|") if q.strip()]
+            current["visual_queries"] = vqs
+            state = None
+        elif raw_up.startswith("VISUAL:"):
             current["visual_query"] = raw[7:].strip()
             state = None
         elif raw_up.startswith("B-ROLL:"):
@@ -444,7 +477,7 @@ def _parse_script_file(script_text: str, entry: dict) -> dict:
     }
 
 
-def build_from_queue_entry(video_id: str):
+def build_from_queue_entry(video_id: str, preview: bool = False):
     pending_path = QUEUE_DIR / "pending_videos.json"
     if not pending_path.exists():
         print("No pending videos found.")
@@ -468,8 +501,9 @@ def build_from_queue_entry(video_id: str):
     script_text = script_path.read_text(encoding="utf-8")
     script_data = _parse_script_file(script_text, entry)
 
-    print(f"\n=== Auto-Building: {entry['title']} ===\n")
-    final_path = build_video(entry, script_data)
+    mode = "[PREVIEW] " if preview else ""
+    print(f"\n=== {mode}Auto-Building: {entry['title']} ===\n")
+    final_path = build_video(entry, script_data, preview=preview)
 
     entry["file_path"] = final_path
     entry["auto_built"] = True
@@ -490,12 +524,19 @@ def main():
                 print(f"  {has} {v['id']}")
                 print(f"       {v['title']}")
         print("\nUsage:")
-        print("  python auto_builder.py <video_id>   - Build specific video")
+        print("  python auto_builder.py preview <id> - Quick preview (~90s, 1-2 min render)")
+        print("  python auto_builder.py <video_id>   - Build full video")
         print("  python auto_builder.py all          - Build all unbuilt videos")
         return
 
     target = sys.argv[1]
-    if target == "all":
+    if target == "preview":
+        vid_id = sys.argv[2] if len(sys.argv) > 2 else None
+        if not vid_id:
+            print("Usage: python auto_builder.py preview <video_id>")
+            return
+        build_from_queue_entry(vid_id, preview=True)
+    elif target == "all":
         pending_path = QUEUE_DIR / "pending_videos.json"
         if not pending_path.exists():
             print("No pending videos.")
