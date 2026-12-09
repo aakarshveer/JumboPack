@@ -63,6 +63,29 @@ def apply_pronunciation_map(text: str, pmap: dict) -> str:
     return text
 
 
+def _strip_stage_directions(text: str) -> str:
+    """
+    Remove script metadata and stage cues from TTS narration text.
+    Strips: [SECTION] labels, (~30s) timestamps, B-ROLL:/VISUAL:/DISPLAY:/TTS: markers,
+    END SCREEN: lines, === headers, --- separators.
+    Only actual spoken narration passes through.
+    """
+    # [SECTION_NAME] (~30s) or [SECTION NAME]
+    text = re.sub(r'\[[\w /~()\d:]+\]\s*\(~?\d+s?\)?', '', text)
+    text = re.sub(r'\[[\w /~()\d:]+\]', '', text)
+    # (~30s) standalone timestamps
+    text = re.sub(r'\(~?\d+\s*s?\)', '', text, flags=re.IGNORECASE)
+    # Whole-line markers (allow optional leading whitespace after bracket removal)
+    text = re.sub(r'^\s*END\s+SCREEN:.*$', '', text, flags=re.MULTILINE | re.IGNORECASE)
+    text = re.sub(r'^\s*(B-ROLL|VISUAL|DISPLAY|TTS|Tags|THUMBNAIL TEXT|Title|Generated|Est\. Duration)\s*:.*$',
+                  '', text, flags=re.MULTILINE | re.IGNORECASE)
+    # === headers and --- separators
+    text = re.sub(r'^[=\-]{3,}.*$', '', text, flags=re.MULTILINE)
+    # Collapse whitespace
+    text = re.sub(r'\s+', ' ', text).strip()
+    return text
+
+
 # ── TTS Voiceover ─────────────────────────────────────────────────────────────
 
 async def _tts_async(text: str, out_mp3: Path, voice: str):
@@ -94,7 +117,9 @@ def generate_voiceover(sections: list[dict], out_dir: Path, idea_id: str) -> tup
     parts = []
     for sec in sections:
         raw = sec.get("tts_text") or sec.get("display_text") or sec.get("text", "")
-        parts.append(apply_pronunciation_map(raw, pmap))
+        clean = _strip_stage_directions(raw)
+        if clean:
+            parts.append(apply_pronunciation_map(clean, pmap))
     full_text = " ".join(parts)
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -211,7 +236,8 @@ def build_video(video_entry: dict, script_data: dict) -> str:
     seg_paths = []
     for idx, (section, dur) in enumerate(zip(sections, scaled_durs)):
         query = section.get("visual_query") or section.get("b_roll") or section.get("section", f"scene {idx}")
-        seg_path = fetch_scene_visual(query[:80], work_dir, idx, dur, width, height)
+        seg_path = fetch_scene_visual(query[:80], work_dir, idx, dur, width, height,
+                                      section_label=section.get("section", ""))
         seg_paths.append(seg_path)
         print(f"  [OK] Segment {idx+1}/{len(sections)} ({dur:.0f}s) — {query[:40]}")
 
@@ -327,12 +353,29 @@ Upload options:
 # ── Script file parser ────────────────────────────────────────────────────────
 
 def _parse_script_file(script_text: str, entry: dict) -> dict:
+    """
+    Parse a JumboPack .txt script into structured sections using a strict state machine.
+    Only text under DISPLAY:/TTS: labels is captured — all other lines are metadata.
+    """
     sections = []
     current = None
-    duration_re = re.compile(r"\(~(\d+)s\)")
+    state = None  # 'display' | 'tts' | None
+    duration_re = re.compile(r"\(~?(\d+)s?\)")
 
     for line in script_text.splitlines():
-        m = re.match(r"^\[([A-Z_0-9 ]+)\]", line)
+        raw = line.strip()
+
+        # Skip blank lines and pure separators
+        if not raw:
+            continue
+        if re.match(r'^-{3,}$', raw):
+            state = None
+            continue
+        if re.match(r'^={3,}', raw):
+            continue
+
+        # Section header: [HOOK], [CHAPTER_1], [OUTRO/CTA] etc.
+        m = re.match(r'^\[([A-Z_0-9/& ]+)\]', line)
         if m:
             if current:
                 sections.append(current)
@@ -345,46 +388,52 @@ def _parse_script_file(script_text: str, entry: dict) -> dict:
                 "b_roll": "",
                 "visual_query": "",
             }
-        elif current:
-            if line.startswith("VISUAL:"):
-                current["visual_query"] = line.replace("VISUAL:", "").strip()
-            elif line.startswith("B-ROLL:"):
-                current["b_roll"] = line.replace("B-ROLL:", "").strip()
-                if not current["visual_query"]:
-                    current["visual_query"] = current["b_roll"]
-            elif line.startswith("DISPLAY:"):
-                pass  # next non-label line is display_text
-            elif line.startswith("TTS:"):
-                pass  # next non-label line is tts_text
-            elif line.strip() and line != "---" and line.startswith("DISPLAY:"):
-                pass
-            elif line.strip() and line != "---":
-                # Simple: accumulate into display_text if not in TTS block
-                if not current["display_text"]:
-                    current["display_text"] += line.strip() + " "
-                else:
-                    current["tts_text"] += line.strip() + " "
+            state = None
+            continue
+
+        if current is None:
+            continue
+
+        raw_up = raw.upper()
+        if raw_up.startswith("VISUAL:"):
+            current["visual_query"] = raw[7:].strip()
+            state = None
+        elif raw_up.startswith("B-ROLL:"):
+            current["b_roll"] = raw[7:].strip()
+            state = None
+        elif raw == "DISPLAY:":
+            state = "display"
+        elif raw == "TTS:":
+            state = "tts"
+        elif raw_up.startswith("END SCREEN:"):
+            state = None  # skip end-screen content
+        elif state == "display":
+            current["display_text"] += raw + " "
+        elif state == "tts":
+            current["tts_text"] += raw + " "
+        # Lines outside any known state (title/tags/metadata headers) are silently skipped
 
     if current:
         sections.append(current)
 
-    # Ensure tts_text falls back to display_text
     for sec in sections:
+        sec["display_text"] = sec["display_text"].strip()
+        sec["tts_text"] = sec["tts_text"].strip()
         if not sec["tts_text"]:
             sec["tts_text"] = sec["display_text"]
         if not sec["display_text"]:
             sec["display_text"] = sec["tts_text"]
         if not sec["visual_query"]:
-            sec["visual_query"] = sec.get("b_roll") or sec.get("section", "")
+            sec["visual_query"] = sec.get("b_roll") or sec.get("section", "").lower()
 
     if not sections:
         sections = [{
             "section": "FULL",
             "duration_sec": 600,
-            "display_text": script_text[:3000],
-            "tts_text": script_text[:3000],
+            "display_text": entry.get("title", ""),
+            "tts_text": entry.get("title", ""),
             "b_roll": entry.get("title", ""),
-            "visual_query": entry.get("title", "India"),
+            "visual_query": entry.get("title", "technology"),
         }]
 
     return {
